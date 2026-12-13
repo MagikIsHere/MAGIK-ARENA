@@ -2,6 +2,13 @@
 
 Magik Arena is a top-down, real-time multiplayer browser game built with TypeScript, Phaser, Colyseus and Vite.
 
+## Screenshots
+
+<p align="center">
+  <img src="docs/screenshots/home.png" alt="Magik Arena home screen and match rules" width="49%">
+  <img src="docs/screenshots/gameplay.png" alt="Magik Arena gameplay with two players" width="49%">
+</p>
+
 ## Prerequisites
 
 - Node.js 22 or newer
