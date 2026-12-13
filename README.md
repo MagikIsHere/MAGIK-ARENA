@@ -2,6 +2,8 @@
 
 Magik Arena is a top-down, real-time multiplayer browser game built with TypeScript, Phaser, Colyseus and Vite.
 
+**[Play Magik Arena](https://magik-arena.netlify.app)**
+
 ## Screenshots
 
 <p align="center">
