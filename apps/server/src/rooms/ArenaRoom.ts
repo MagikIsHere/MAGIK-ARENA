@@ -1,6 +1,6 @@
 import { Client, Room } from "colyseus";
 import { MapSchema, Schema, type } from "@colyseus/schema";
-import { GAME_CONFIG, getArenaLayout, type AttackInput, type MatchPhase, type PlayerInput } from "@magik/shared";
+import { GAME_CONFIG, getArenaLayout, type ArenaLayout, type ArenaSpawn, type AttackInput, type MatchPhase, type PlayerInput } from "@magik/shared";
 
 export class Player extends Schema {
   @type("string") name = "";
@@ -26,6 +26,55 @@ export class Projectile extends Schema {
   @type("number") vx = 0;
   @type("number") vy = 0;
   @type("number") life = 1.5;
+}
+
+function circleIntersectsRect(cx: number, cy: number, radius: number, rect: { x: number; y: number; w: number; h: number }): boolean {
+  const nearestX = Math.max(rect.x, Math.min(cx, rect.x + rect.w));
+  const nearestY = Math.max(rect.y, Math.min(cy, rect.y + rect.h));
+  return Math.hypot(cx - nearestX, cy - nearestY) < radius;
+}
+
+export function selectRespawnPosition(
+  layout: ArenaLayout,
+  livingPlayers: readonly Pick<Player, "x" | "y">[],
+  random: () => number = Math.random,
+): ArenaSpawn {
+  const radius = GAME_CONFIG.playerRadius;
+  const isValid = (spawn: ArenaSpawn, checkPlayerDistance = true): boolean =>
+    spawn.x >= radius &&
+    spawn.x <= layout.width - radius &&
+    spawn.y >= radius &&
+    spawn.y <= layout.height - radius &&
+    !layout.obstacles.some((wall) => circleIntersectsRect(spawn.x, spawn.y, radius, wall)) &&
+    (!checkPlayerDistance || livingPlayers.every((other) => Math.hypot(other.x - spawn.x, other.y - spawn.y) >= 80));
+
+  for (let attempt = 0; attempt < 100; attempt++) {
+    const spawn = {
+      x: radius + random() * (layout.width - radius * 2),
+      y: radius + random() * (layout.height - radius * 2),
+    };
+    if (isValid(spawn)) return spawn;
+  }
+
+  const safePositions: ArenaSpawn[] = [];
+  const unoccupiedPositions: ArenaSpawn[] = [];
+  for (let y = radius; y <= layout.height - radius; y += radius) {
+    for (let x = radius; x <= layout.width - radius; x += radius) {
+      const spawn = { x, y };
+      if (!isValid(spawn, false)) continue;
+      safePositions.push(spawn);
+      if (isValid(spawn)) unoccupiedPositions.push(spawn);
+    }
+  }
+
+  const candidates = unoccupiedPositions.length > 0 ? unoccupiedPositions : safePositions;
+  if (candidates.length > 0) return candidates[Math.floor(random() * candidates.length)];
+
+  const safeSpawns = layout.spawns.filter((spawn) => isValid(spawn, false));
+  const fallback = safeSpawns.find((spawn) => isValid(spawn)) ?? safeSpawns[0];
+  if (fallback) return fallback;
+
+  throw new Error("Cannot find a wall-free respawn position in the arena.");
 }
 
 export class ArenaState extends Schema {
@@ -195,7 +244,7 @@ export class ArenaRoom extends Room<{ state: ArenaState }> {
         this.state.projectiles.delete(projectile.id);
         continue;
       }
-      if (layout.obstacles.some((wall) => this.circleRect(projectile.x, projectile.y, GAME_CONFIG.projectileRadius, wall))) {
+      if (layout.obstacles.some((wall) => circleIntersectsRect(projectile.x, projectile.y, GAME_CONFIG.projectileRadius, wall))) {
         this.state.projectiles.delete(projectile.id);
         continue;
       }
@@ -232,11 +281,8 @@ export class ArenaRoom extends Room<{ state: ArenaState }> {
 
   private respawn(player: Player): void {
     const layout = getArenaLayout(this.state.round);
-    const candidates = layout.spawns.filter((spawn) =>
-      !layout.obstacles.some((wall) => this.circleRect(spawn.x, spawn.y, GAME_CONFIG.playerRadius, wall)) &&
-      ![...this.state.players.values()].some((other) => other.alive && other !== player && Math.hypot(other.x - spawn.x, other.y - spawn.y) < 80),
-    );
-    const spawn = candidates[Math.floor(Math.random() * candidates.length)] ?? layout.spawns[0];
+    const livingPlayers = [...this.state.players.values()].filter((other) => other.alive && other !== player);
+    const spawn = selectRespawnPosition(layout, livingPlayers);
     player.x = spawn.x;
     player.y = spawn.y;
     player.health = GAME_CONFIG.maxHealth;
@@ -248,7 +294,7 @@ export class ArenaRoom extends Room<{ state: ArenaState }> {
     const layout = getArenaLayout(this.state.round);
     const nextX = Math.max(GAME_CONFIG.playerRadius, Math.min(layout.width - GAME_CONFIG.playerRadius, player.x + dx));
     const nextY = Math.max(GAME_CONFIG.playerRadius, Math.min(layout.height - GAME_CONFIG.playerRadius, player.y + dy));
-    if (!layout.obstacles.some((wall) => this.circleRect(nextX, nextY, GAME_CONFIG.playerRadius, wall))) {
+    if (!layout.obstacles.some((wall) => circleIntersectsRect(nextX, nextY, GAME_CONFIG.playerRadius, wall))) {
       player.x = nextX;
       player.y = nextY;
     }
@@ -308,12 +354,6 @@ export class ArenaRoom extends Room<{ state: ArenaState }> {
     for (const [sessionId] of this.state.players.entries()) {
       this.playerInputs.set(sessionId, { seq: -1, x: 0, y: 0 });
     }
-  }
-
-  private circleRect(cx: number, cy: number, radius: number, rect: { x: number; y: number; w: number; h: number }): boolean {
-    const nearestX = Math.max(rect.x, Math.min(cx, rect.x + rect.w));
-    const nearestY = Math.max(rect.y, Math.min(cy, rect.y + rect.h));
-    return Math.hypot(cx - nearestX, cy - nearestY) < radius;
   }
 
   private endMatch(): void {
